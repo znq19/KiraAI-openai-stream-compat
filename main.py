@@ -30,6 +30,49 @@ from core.plugin import BasePlugin, logger
 from core.provider import ModelType, BaseProvider, ModelInfo
 from core.provider.llm_model import LLMRequest, LLMResponse, LLMStreamChunk
 from core.provider.provider_manager import ProviderManager
+
+try:  # 3.5.0+：流式 usage 形状是 TokenUsage，框架会对它做 .merge()
+    from core.provider.token_usage import TokenUsage as _TokenUsage
+except Exception:  # 3.4 及以前：保持 dict（逐字节等价）
+    _TokenUsage = None
+
+
+def _usage_values(usage: object) -> tuple:
+    """把任意一代的 usage 归一成 (input, output, cached)，只读。
+
+    3.4 及以前是 dict；3.5.0 起是 ``core.provider.TokenUsage``（同名字段）。
+    本插件在 `_chat_stream_aggregate` 里要把流的用量写回 LLMResponse，
+    直接用 ``.get()`` 会在 3.5.0 上 AttributeError。
+    """
+    if usage is None:
+        return None, None, None
+    if isinstance(usage, dict):
+        return (
+            usage.get("input_tokens"),
+            usage.get("output_tokens"),
+            usage.get("cached_tokens"),
+        )
+    return (
+        getattr(usage, "input_tokens", None),
+        getattr(usage, "output_tokens", None),
+        getattr(usage, "cached_tokens", None),
+    )
+
+
+def _chunk_usage(values: dict) -> object:
+    """按当前核心的形态产出 LLMStreamChunk.usage。
+
+    3.5.0 的 BaseAgentExecutor 会执行 ``usage.merge(chunk.usage)``，
+    给 dict 会 AttributeError；旧核心没人消费它，保持 dict 不动。
+    """
+    if _TokenUsage is None:
+        return values
+    return _TokenUsage(
+        input_tokens=values.get("input_tokens"),
+        output_tokens=values.get("output_tokens"),
+        cached_tokens=values.get("cached_tokens"),
+    )
+
 from core.config.config_field import build_fields
 # 公共 OpenAI 兼容客户端：3.0 迁至 core.provider.openai_compatible，
 # 2.x 在 core.utils.model_clients。候选链探测，不绑版本号。
@@ -204,7 +247,7 @@ class OpenAIStreamCompatLLMClient(OpenAICompatibleLLMClient):
         text_parts: list[str] = []
         reasoning_parts: list[str] = []
         tool_acc: dict[int, dict] = {}
-        usage: dict | None = None
+        usage: object = None
         async for chunk in self.chat_stream(request, **kwargs):
             if chunk.delta_text:
                 text_parts.append(chunk.delta_text)
@@ -232,9 +275,10 @@ class OpenAIStreamCompatLLMClient(OpenAICompatibleLLMClient):
                 "function": {"name": acc["name"], "arguments": acc["arguments"]},
             })
         if usage:
-            resp.input_tokens = usage.get("input_tokens")
-            resp.output_tokens = usage.get("output_tokens")
-            resp.cached_tokens = usage.get("cached_tokens")
+            in_tokens, out_tokens, cached_tokens = _usage_values(usage)
+            resp.input_tokens = in_tokens
+            resp.output_tokens = out_tokens
+            resp.cached_tokens = cached_tokens
         elif _debug():
             logger.info(
                 "[openai-stream-compat] debug: stream finished but no usage found "
@@ -310,7 +354,9 @@ class OpenAIStreamCompatLLMClient(OpenAICompatibleLLMClient):
                 # 独立 usage-only 事件（OpenAI 标准流式在最终内容 chunk 后补发）
                 if not event.choices:
                     if usage_dict:
-                        yield LLMStreamChunk(is_final=True, usage=usage_dict)
+                        yield LLMStreamChunk(
+                            is_final=True, usage=_chunk_usage(usage_dict)
+                        )
                     continue
 
                 choice = event.choices[0]
@@ -319,7 +365,7 @@ class OpenAIStreamCompatLLMClient(OpenAICompatibleLLMClient):
                 chunk = LLMStreamChunk()
                 # 非标准端点：usage 直接挂在最后一个带内容的 chunk 上
                 if usage_dict:
-                    chunk.usage = usage_dict
+                    chunk.usage = _chunk_usage(usage_dict)
 
                 # Text content
                 if delta.content:
