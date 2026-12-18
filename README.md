@@ -140,9 +140,17 @@ A：非标准兼容实现。本插件默认路径就用 `reasoning`，但会自�
 
 ## 🧩 工作原理（一句话版）
 
-在插件加载时把 `OpenAIStreamCompatProvider` 注册进 `ProviderManager` 注册表（`_registry` / `_schemas` / `_manifests`），WebUI 即可选到「OpenAI 流式兼容」格式；LLM 客户端继承官方 `OpenAICompatibleLLMClient`，重写 `chat()`（流式优先、分级兜底）和 `chat_stream()`（流式推理字段兼容 + 用量三位置提取）：先聚合流式，不行就掏信封。其余模型类型（TTS / STT / 图像 / 嵌入）直接复用官方客户端，不重复造轮子。
+Provider 组件位于 `provider/`（`manifest.json` / `schema.json` / `provider.py` / `model_clients.py`），插件初始化时通过框架公共接口 `ctx.register_provider("provider")` 注册，卸载时 `ctx.unregister_provider()` 注销，不再直接写 `ProviderManager` 私有注册表；LLM 客户端继承官方 `OpenAICompatibleLLMClient`，重写 `chat()`（流式优先、分级兜底）和 `chat_stream()`（流式推理字段兼容 + 用量三位置提取）：先聚合流式，不行就掏信封。其余模型类型（TTS / STT / 图像 / 嵌入）直接复用官方客户端，不重复造轮子。
 
 `schema.json`（插件配置页）与 `provider-schema.json`（Provider 表单）职责分离：前者描述插件默认行为（默认模式 / 调试日志），后者描述 Provider 与模型级字段，避免 WebUI 插件配置页出现令人困惑的 Base URL 等 Provider 专用字段。
+
+## 🔐 版本与依赖边界
+
+- 实测兼容：KiraAI **3.4.2 / 3.5.1 / 3.5.2**（`core_version >= 2.29.7`）。
+- LLM 客户端继承官方 `OpenAICompatibleLLMClient`，协议转换仍使用其 `_build_request_kwargs()` /
+  `_build_client()`（下划线父类实现，非稳定 API）；上游若改动这些私有方法，本插件需同步适配。
+  v3.5.2 下 `_build_client()` 已受框架 `initialize()` / `terminate()` 生命周期管理并复用
+  `self.client`，不再每次请求重新创建。
 
 ## 📄 许可证
 
@@ -152,6 +160,20 @@ A：非标准兼容实现。本插件默认路径就用 `reasoning`，但会自�
 
 <details>
 <summary>📜 更新日志（点击展开）</summary>
+
+### v1.2.0（KiraAI v3.5.2）
+- **Provider 注册迁移到公共接口**（issue #5）：新增 `provider/` 组件目录，`initialize()` 调用
+  `ctx.register_provider("provider")`，`terminate()` 调用 `ctx.unregister_provider(format)`；
+  不再直接写 `ProviderManager._registry/_manifests/_manifest_dirs/_schemas`，卸载无残留。
+- **模型发现适配**：实现 `get_model_list(model_type: ModelType) -> list[RemoteModelInfo]`，
+  保留自定义 base URL 的 `/models` 上游来源，可选用 models.dev 补全元数据但不屏蔽自定义上游、
+  不虚构未知能力；旧框架保留 `get_llm_list()` 字典形态回退。
+- **SDK 生命周期**：沿用父类 `initialize()` / `terminate()` 与 `self.client`，不再每次请求
+  `_build_client()`；流式响应在提前退出、取消与异常时显式 `aclose()`；直接构造客户端仍可回退到
+  每次自建 SDK（兼容旧框架与测试）。
+- **媒体边界**：v3.5.2 起不再调用 `resolve_media_references()`，直接使用框架边界准备好的消息；
+  旧框架保留本地解析回退。
+- 测试：新增 `tests/test_v352_provider_lifecycle.py`（16 项），3.4.2 / 3.5.1 / 3.5.2 全绿。
 
 ### v1.1.2（2026-12-13）
 

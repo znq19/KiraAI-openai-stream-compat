@@ -11,4 +11,5 @@ if [ -z "$KIRA_FW" ] || [ ! -d "$KIRA_FW/core" ]; then
   echo "需要 KIRA_FW 指向 KiraAI 源码目录（例如 KIRA_FW=/path/to/KiraAI-3.5.0）"
   exit 2
 fi
-exec python3 tests/test_usage_and_streaming.py
+python3 tests/test_usage_and_streaming.py
+python3 tests/test_v352_provider_lifecycle.py

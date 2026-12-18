@@ -1,0 +1,16 @@
+{
+  "name": "openai-stream-compat",
+  "display_name": "OpenAI 流式兼容",
+  "version": "1.2.0",
+  "author": "znq19",
+  "description": "OpenAI compatible provider bridge: stream-first + envelope fallback LLM client.",
+  "repo": null,
+  "icon": "icon.svg",
+  "icon-dark": "icon-dark.svg",
+  "locales": {
+    "zh": {
+      "display_name": "OpenAI 流式兼容",
+      "description": "OpenAI 兼容 Provider 桥接：流式优先 + 信封兜底"
+    }
+  }
+}

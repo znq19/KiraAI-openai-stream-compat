@@ -146,6 +146,8 @@ def make_client(captured, events):
     )
     client = osc.OpenAIStreamCompatLLMClient(info)
     client._build_client = lambda: _Client(captured, events)  # type: ignore[assignment]
+    if hasattr(client, "initialize"):
+        asyncio.run(client.initialize())
     return client
 
 
